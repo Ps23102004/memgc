@@ -1,0 +1,15 @@
+[project]
+name = "memgc"
+version = "0.1.0"
+description = "A garbage collector for agent memory."
+authors = [{ name = "Parth Singh" }]
+requires-python = ">=3.10"
+license = { text = "MIT" }
+readme = "README.md"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["memgc*"]

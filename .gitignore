@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.memgc-cache.json
+.memgc-trash/
+.venv/
+*.egg-info/
