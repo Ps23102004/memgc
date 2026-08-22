@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from memgc.cli import build_plan, do_apply
 from memgc.contradiction import cosine, find_contradictions
 from memgc.parse import load_records, parse_frontmatter
-from memgc.recall import scan_transcripts
+from memgc.recall import filter_transcripts, scan_transcripts
 from memgc.staleness import check_paths, extract_paths
 
 # mem-a: dead path + never touched by any transcript at all (index_mentions=0, body_recalls=0).
@@ -138,6 +138,13 @@ def test_recall_signals_and_dead_path():
         print("ok: index_mentions vs body_recalls separates 'genuinely recalled' (mem-c) from "
               "'merely listed' (mem-d) from 'never touched' (mem-a) from 'undetermined' (mem-b)")
 
+        # Every body_recall carries its own timestamp (not just a bare count) --
+        # a suspiciously-recent single hit should be visible, not hidden.
+        assert hits["mem-c"]["body_recall_dates"] == ["2026-08-20T00:00:00.000Z"], hits["mem-c"]
+        assert hits["mem-a"]["body_recall_dates"] == [], "0 recalls -- an empty list, not None"
+        assert hits["mem-b"]["body_recall_dates"] is None, "undetermined pairs with None, not []"
+        print("ok: body_recall_dates reports the timestamp of every hit, not just a count")
+
         rec_a = next(r for r in records if r.name == "mem-a")
         checked = check_paths(extract_paths(rec_a.body), vault_root="/nonexistent-vault")
         dead = [raw for raw, _k, exists in checked if not exists]
@@ -145,6 +152,32 @@ def test_recall_signals_and_dead_path():
         assert any("this-does-not-exist" in p for p in dead)
         assert any(os.path.abspath(__file__) in p or p == os.path.abspath(__file__) for p in live)
         print("ok: dead path flagged, live path not flagged")
+
+
+def test_filter_transcripts_excludes_active_session():
+    """The observer effect: reading a memory into a session writes it into that
+    session's transcript, which a later scan then counts as a recall. The one
+    case memgc can mitigate unconditionally is its OWN run -- the session it's
+    running in keeps growing for as long as it runs, so excluding anything
+    modified at/after the scan's start time always drops it."""
+    import pathlib
+    with tempfile.TemporaryDirectory() as d:
+        tmp = pathlib.Path(d)
+        old = tmp / "old-session.jsonl"
+        active = tmp / "active-session.jsonl"
+        old.write_text('{"timestamp":"2020-01-01T00:00:00.000Z"}\n')
+        active.write_text('{"timestamp":"2026-08-21T00:00:00.000Z"}\n')
+        cutoff = os.path.getmtime(active)  # simulates "the scan started right as this file was touched"
+
+        kept = filter_transcripts([str(old), str(active)], exclude_mtime_at_or_after=cutoff)
+        assert str(old) in kept and str(active) not in kept, (
+            "a transcript modified at/after the scan's own start time must be excluded by default"
+        )
+
+        kept2 = filter_transcripts([str(old), str(active)], exclude_sessions=["old-session"])
+        assert kept2 == [str(active)], "--exclude-session must drop a named session regardless of its age"
+        print("ok: filter_transcripts excludes the active (still-growing) session by mtime, "
+              "and a named session by --exclude-session")
 
 
 def test_undetermined_recall_never_evicted():
@@ -268,6 +301,7 @@ def test_cosine():
 if __name__ == "__main__":
     test_frontmatter_quoted_colon()
     test_recall_signals_and_dead_path()
+    test_filter_transcripts_excludes_active_session()
     test_undetermined_recall_never_evicted()
     test_apply_dry_run_changes_nothing()
     test_apply_yes_moves_only_evicted()

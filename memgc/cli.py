@@ -8,11 +8,12 @@ import json
 import os
 import shutil
 import sys
+import time
 from datetime import datetime, timezone
 
 from .contradiction import find_contradictions
 from .parse import load_records
-from .recall import find_transcripts, scan_transcripts
+from .recall import filter_transcripts, find_transcripts, scan_transcripts
 from .score import score_record
 from .staleness import check_paths, extract_paths
 
@@ -23,11 +24,20 @@ DEFAULT_CACHE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspat
                                   ".memgc-cache.json")
 
 
+def parse_date_arg(s):
+    """Accepts 'YYYY-MM-DD' or a full ISO timestamp; returns epoch seconds."""
+    return datetime.fromisoformat(s).timestamp()
+
+
 def build_plan(memory_dir, transcripts_dir=DEFAULT_TRANSCRIPTS_DIR, vault_root=DEFAULT_VAULT_ROOT,
-               skip_embeddings=False, cache_path=DEFAULT_CACHE_PATH):
+               skip_embeddings=False, cache_path=DEFAULT_CACHE_PATH,
+               exclude_sessions=(), since=None, before=None):
     records = load_records(memory_dir)
 
+    scan_start = time.time()  # exclude THIS run's own (still-growing) session transcript by default
     transcripts = find_transcripts(transcripts_dir) if transcripts_dir and os.path.isdir(transcripts_dir) else []
+    transcripts = filter_transcripts(transcripts, exclude_sessions=exclude_sessions, since_ts=since,
+                                      before_ts=before, exclude_mtime_at_or_after=scan_start)
     recall_hits, total_sessions = scan_transcripts(transcripts, records)
 
     dead_counts, dead_detail = {}, {}
@@ -45,13 +55,14 @@ def build_plan(memory_dir, transcripts_dir=DEFAULT_TRANSCRIPTS_DIR, vault_root=D
     now = datetime.now(timezone.utc)
     rows = []
     for r in records:
-        recall_info = recall_hits.get(r.name, {"index_mentions": 0, "body_recalls": None, "last_seen": None})
+        recall_info = recall_hits.get(r.name, {"index_mentions": 0, "body_recalls": None,
+                                                "body_recall_dates": None, "last_seen": None})
         verdict, reason, points = score_record(
             r, recall_info, dead_counts[r.name], r.name in in_contradiction, total_sessions, now)
         rows.append({
             "name": r.name, "type": r.mem_type, "tokens": r.tokens_est,
             "index_mentions": recall_info["index_mentions"], "body_recalls": recall_info["body_recalls"],
-            "last_seen": recall_info["last_seen"],
+            "body_recall_dates": recall_info["body_recall_dates"], "last_seen": recall_info["last_seen"],
             "dead_paths": dead_counts[r.name], "dead_path_list": dead_detail[r.name],
             "verdict": verdict, "reason": reason, "points": points,
         })
@@ -70,12 +81,22 @@ def _body_recalls_str(r):
     return "?" if r["body_recalls"] is None else str(r["body_recalls"])
 
 
+def _reason_with_last_body_recall(r):
+    """Appends the most recent body_recall date to the reason string so a
+    suspiciously-recent single hit (e.g. from inspecting the memory yourself)
+    is visible right next to the count, not just buried in --json output."""
+    dates = r["body_recall_dates"]
+    if not dates:
+        return r["reason"]
+    return f"{r['reason']} [most recent body recall: {max(dates)}]"
+
+
 def print_report(plan):
     rows = sorted(plan["rows"], key=lambda r: (-r["points"], r["name"]))
     print(f"{'NAME':45} {'TYPE':10} {'IDX':>4} {'BODY':>4} {'DEAD':>5} {'VERDICT':7}  REASON")
     for r in rows:
         print(f"{r['name'][:45]:45} {r['type']:10} {r['index_mentions']:>4} {_body_recalls_str(r):>4} "
-              f"{r['dead_paths']:>5} {r['verdict']:7}  {r['reason']}")
+              f"{r['dead_paths']:>5} {r['verdict']:7}  {_reason_with_last_body_recall(r)}")
 
     evict = [r for r in rows if r["verdict"] == "evict"]
     review = [r for r in rows if r["verdict"] == "review"]
@@ -136,6 +157,13 @@ def _add_common_args(sub):
     sub.add_argument("--vault-root", default=DEFAULT_VAULT_ROOT)
     sub.add_argument("--skip-embeddings", action="store_true",
                       help="skip the Ollama embedding/contradiction stage")
+    sub.add_argument("--exclude-session", default="", metavar="ID[,ID...]",
+                      help="comma-separated transcript session id(s) to exclude from recall "
+                           "(e.g. a session where you inspected a memory's body yourself)")
+    sub.add_argument("--since", default=None, metavar="DATE",
+                      help="only scan transcripts modified on/after this date (YYYY-MM-DD or ISO timestamp)")
+    sub.add_argument("--before", default=None, metavar="DATE",
+                      help="only scan transcripts modified on/before this date (YYYY-MM-DD or ISO timestamp)")
 
 
 def main(argv=None):
@@ -150,8 +178,11 @@ def main(argv=None):
     p_apply.add_argument("--yes", action="store_true", help="actually move files (default: dry-run)")
 
     args = parser.parse_args(argv)
+    exclude_sessions = [s.strip() for s in args.exclude_session.split(",") if s.strip()]
     plan_kwargs = dict(transcripts_dir=args.transcripts_dir, vault_root=args.vault_root,
-                        skip_embeddings=args.skip_embeddings)
+                        skip_embeddings=args.skip_embeddings, exclude_sessions=exclude_sessions,
+                        since=parse_date_arg(args.since) if args.since else None,
+                        before=parse_date_arg(args.before) if args.before else None)
 
     if args.command == "plan":
         plan = build_plan(args.memory_dir, **plan_kwargs)

@@ -33,6 +33,9 @@ python3 -m memgc plan ~/.claude/projects/-Users-parthsingh/memory
 Read-only, prints a plan. Add `--json` for machine output. `--skip-embeddings`
 skips the Ollama-dependent contradiction stage (useful if Ollama isn't
 running, or you just want the free local-computation signals fast).
+`--exclude-session <id>[,<id>...]`, `--since <date>`, `--before <date>` filter
+which transcripts count toward recall -- see Limitations for why you'd want
+to exclude a session yourself.
 
 To actually act on a plan: `python3 -m memgc apply <memory_dir>` — dry-run by
 default, requires `--yes`, and even then it only ever *moves* files to
@@ -41,24 +44,27 @@ default, requires `--yes`, and even then it only ever *moves* files to
 ## What it found
 
 Run against the author's own real memory store — 208 memory files
-accumulated over about six weeks of Claude Code use:
+accumulated over about six weeks of Claude Code use. This particular run adds
+`--exclude-session` for the two sessions spent building memgc itself (see the
+observer-effect finding in Limitations for exactly why that flag exists and
+what happens without it):
 
 ```
 NAME                                          TYPE        IDX BODY  DEAD VERDICT  REASON
-machine-cleanup-2026-07                       project      51    2     9 evict    body recalled only 2 time(s) (indexed 51); references 9 path(s) that no longer exist
-documents-project-vaults                      project      63    0     5 evict    listed in the index 63 time(s) but its body never surfaced once in 2036 sessions; references 5 path(s) that no longer exist
-hermes-agent-local-model                      project      49    3     7 evict    references 7 path(s) that no longer exist
-living-brain-gbrain                           project      60    0     4 evict    listed in the index 60 time(s) but its body never surfaced once in 2036 sessions; references 4 path(s) that no longer exist
-project-dynamo                                project     317   27     7 evict    references 7 path(s) that no longer exist
-baseball-validator-workflow                   project      74    0     3 evict    listed in the index 74 time(s) but its body never surfaced once in 2036 sessions; references 3 path(s) that no longer exist
-claude-code-engineering-toolkit               reference    63    0     1 evict    listed in the index 63 time(s) but its body never surfaced once in 2036 sessions; references 1 path(s) that no longer exist
-mitra-agent                                   project      37    0     2 evict    listed in the index 37 time(s) but its body never surfaced once in 2036 sessions; references 2 path(s) that no longer exist
-claude-code-logout-loop                       reference    60    0     0 review   listed in the index 60 time(s) but its body never surfaced once in 2036 sessions
-dynamo-law-probe-ab-needs-a-floor-model       feedback     53    0     0 review   listed in the index 53 time(s) but its body never surfaced once in 2036 sessions
+machine-cleanup-2026-07                       project      50    2     9 evict    body recalled only 2 time(s) (indexed 50); references 9 path(s) that no longer exist [most recent body recall: 2026-08-04T03:29:17.261Z]
+documents-project-vaults                      project      63    0     5 evict    listed in the index 63 time(s) but its body never surfaced once in 2038 sessions; references 5 path(s) that no longer exist
+hermes-agent-local-model                      project      48    3     7 evict    references 7 path(s) that no longer exist [most recent body recall: 2026-08-17T16:14:12.001Z]
+living-brain-gbrain                           project      59    0     4 evict    listed in the index 59 time(s) but its body never surfaced once in 2038 sessions; references 4 path(s) that no longer exist
+project-dynamo                                project     317   27     7 evict    references 7 path(s) that no longer exist [most recent body recall: 2026-08-13T16:20:06.132Z]
+baseball-validator-workflow                   project      75    0     3 evict    listed in the index 75 time(s) but its body never surfaced once in 2038 sessions; references 3 path(s) that no longer exist
+claude-code-engineering-toolkit               reference    63    0     1 evict    listed in the index 63 time(s) but its body never surfaced once in 2038 sessions; references 1 path(s) that no longer exist
+mitra-agent                                   project      36    0     2 evict    listed in the index 36 time(s) but its body never surfaced once in 2038 sessions; references 2 path(s) that no longer exist
+claude-code-logout-loop                       reference    60    0     0 review   listed in the index 60 time(s) but its body never surfaced once in 2038 sessions
+dynamo-law-aggregate-rate-cannot-decoy-an-ind feedback     24    0     0 review   listed in the index 24 time(s) but its body never surfaced once in 2038 sessions
 ...  (198 more rows: 34 more "review", the rest "keep")
 
 208 memories, 300k tokens loaded every session.
-35 were listed in the index but their body never surfaced once, across 2,036 sessions (0 too short to measure).
+35 were listed in the index but their body never surfaced once, across 2,038 sessions (0 too short to measure).
 87 reference paths that no longer exist (across 45 memories).
 0 contradiction pairs.
 Proposed: evict 8 (review 36 more) -> 4% smaller.
@@ -81,14 +87,14 @@ Two things worth calling out from the real run:
 - **The naive "was this name ever mentioned" recall metric is broken by an
   auto-injected index, and this is why memgc measures two separate signals.**
   Every one of the 208 memories was mentioned by name in at least 2 of the
-  2,036 real transcript sessions (median 61.5, max 317) — because this user's
+  2,038 real transcript sessions (median 61.5, max 317) — because this user's
   `MEMORY.md` index bullets out most of these names and gets pasted into the
   system prompt of *every* session, and the user's own workflow habitually
   runs `grep -il '<keyword>' dynamo-*.md`, which dumps dozens of filenames
   into a transcript in one shot. Measured that way, "recall" never hits zero
   and tells you nothing. So memgc measures a second, independent signal: does
   a *distinctive phrase from the memory's own body* (not its name) ever
-  surface in a transcript? `oss-stack` is listed in the index **110 times**
+  surface in a transcript? `oss-stack` is listed in the index **109 times**
   but a 600-character phrase from its actual body was never once pasted
   anywhere — that's the real "never used," and it survives the auto-injected
   index because the index only ever paraphrases a memory, it doesn't quote
@@ -122,10 +128,15 @@ Two things worth calling out from the real run:
    Pass 2 stays cheap by only re-checking files pass 1 already flagged, and
    only the handful of phrases relevant to that file's hits -- not all ~200
    phrases against all ~2,000 files. A memory too short to yield a phrase gets
-   `body_recalls = None` (undetermined, never scored as evictable). JSON is
-   parsed per-line (streamed, never loaded whole), `message.content` blocks
-   are flattened (recursing one level into `tool_result`), and malformed
-   lines are skipped.
+   `body_recalls = None` (undetermined, never scored as evictable). Every
+   individual body-recall hit keeps its own transcript timestamp (not just a
+   count -- see Limitations for why). By default, any transcript still being
+   modified as of the moment a run starts is excluded (a run can't
+   contaminate itself while it's running); `--exclude-session`, `--since`,
+   and `--before` let a user exclude their own prior inspection sessions too.
+   JSON is parsed per-line (streamed, never loaded whole), `message.content`
+   blocks are flattened (recursing one level into `tool_result`), and
+   malformed lines are skipped.
 3. **Staleness** — regexes pull out `~/...`, `/Users/...`, backtick-quoted
    paths, and `` vault `...` `` references from each memory's body, then
    `os.path.exists()` checks each one against the real filesystem (and the
@@ -147,6 +158,31 @@ Two things worth calling out from the real run:
 
 ## Limitations
 
+- **memgc has an observer effect on the exact thing it measures, and this
+  needed a real bug to notice.** Recall is measured by scanning transcripts
+  for memory content. Reading a memory into *any* session — including by
+  running memgc itself, `cat`-ing the file, or grepping it with visible
+  output — writes that text into that session's transcript, where a later
+  scan then counts it as a recall. Caught it firsthand: while building this
+  tool, `oss-stack` measured `body_recalls = 0` in one run and `body_recalls
+  = 2` in the very next, both hits timestamped within the same hour
+  (`2026-08-22T02:33:55Z` and `2026-08-22T02:37:34Z`) — because in between,
+  this README quoted that memory's body phrase while investigating a
+  different question, and that quote landed in this build session's own
+  transcript. **Inspecting a memory manufactures evidence that it was
+  recalled**, and the effect compounds the more you use the tool that
+  measures it. Two mitigations, neither of which fully closes the loop:
+  memgc excludes, by default, any transcript still being modified as of the
+  moment a run starts (so a run can never contaminate itself while it's
+  running); and every `body_recall` now carries its own timestamp rather
+  than a bare count, specifically so a suspiciously recent hit is visible
+  instead of buried. Neither one erases *prior* inspection, though — the
+  scan above still needed `--exclude-session <id>,<id>` (for the two
+  sessions spent writing this README) to get back to a clean number, which
+  is exactly why that flag and `--since`/`--before` exist. **Treat
+  `body_recalls` as a lower bound on genuine use, not an exact count, and
+  treat a recent timestamp on an otherwise-stale memory as a hint to check
+  whether someone (or some tool) just looked at it.**
 - **Naive slug-matching alone is defeated by an auto-injected index — this is
   exactly why memgc measures two signals instead of one.** A memory's *name*
   appearing anywhere in a transcript (a `grep` tool-result, a pasted index, a
@@ -156,10 +192,7 @@ Two things worth calling out from the real run:
   every session — that number is a floor, not a ceiling, and would be
   actively misleading reported on its own. `body_recalls` (a distinctive
   phrase from the memory's *body*, not its name) is what survives that
-  confound, and it's still an imperfect proxy: a memory can be genuinely read
-  by a human without an exact 40+-char line ever getting pasted verbatim into
-  a transcript, so `body_recalls == 0` should be read as "no *evidence* of
-  use in these transcripts," not an ironclad "definitely never used."
+  confound — modulo the observer effect immediately above.
 - **Path staleness is a regex heuristic, not a path parser.** It correctly
   rejects slash-commands and API routes (`/model`, `/api/models`) and
   glob/brace patterns (`~/dynamo-*`, `~/Developer/dynamo/{a,b,c}`), and trims
