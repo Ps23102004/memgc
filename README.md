@@ -218,3 +218,7 @@ Two things worth calling out from the real run:
 ---
 
 Part of a five-tool agent-ops suite: [ctxlens](https://github.com/Ps23102004/ctxlens) · [squeeze](https://github.com/Ps23102004/squeeze) · [agentvcr](https://github.com/Ps23102004/agentvcr) · [memgc](https://github.com/Ps23102004/memgc) · [membench](https://github.com/Ps23102004/membench)
+
+## Optional: vault citations
+
+Memories may cite notes in a personal knowledge vault as `` vault `Some/Note.md` ``. Set `MEMGC_VAULT_ROOT` (or pass `--vault-root`) to have those references dead-path checked too. Unset, vault citations are skipped rather than reported as dead.

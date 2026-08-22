@@ -41,6 +41,13 @@ def check_paths(paths, vault_root):
     """Returns a list of (raw_path, kind, exists_bool)."""
     results = []
     for kind, raw in paths:
-        target = os.path.join(vault_root, raw) if kind == "vault" else os.path.expanduser(raw)
+        if kind == "vault":
+            # No vault configured (MEMGC_VAULT_ROOT / --vault-root): we cannot tell
+            # whether the note exists, so skip rather than report a false dead path.
+            if not vault_root:
+                continue
+            target = os.path.join(vault_root, raw)
+        else:
+            target = os.path.expanduser(raw)
         results.append((raw, kind, os.path.exists(target)))
     return results

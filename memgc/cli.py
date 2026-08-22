@@ -19,7 +19,10 @@ from .staleness import check_paths, extract_paths
 
 HOME = os.path.expanduser("~")
 DEFAULT_TRANSCRIPTS_DIR = os.path.join(HOME, ".claude", "projects")
-DEFAULT_VAULT_ROOT = os.path.join(HOME, "Documents", "Omi", "AI-Brain-Vault")
+# Memories may cite notes in a personal knowledge vault as `vault \`Some/Note.md\``.
+# Point MEMGC_VAULT_ROOT at that vault (or pass --vault-root) to have those
+# references dead-path checked too; unset, vault citations are simply skipped.
+DEFAULT_VAULT_ROOT = os.environ.get("MEMGC_VAULT_ROOT", "")
 DEFAULT_CACHE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                   ".memgc-cache.json")
 
