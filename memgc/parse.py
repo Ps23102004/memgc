@@ -22,6 +22,25 @@ class Record:
     wikilinks: list = field(default_factory=list)
     tokens_est: int = 0
     path: str = ""
+    phrase: str | None = None
+
+
+def distinctive_phrase(body):
+    """Pick a stable line from the body for genuine-recall matching (not just
+    the memory's name): the longest line of 40+ chars that isn't a heading, a
+    bare URL, or a line made of nothing but a [[wikilink]]. None if no line
+    qualifies (memory too short/thin to measure -- see score.py, this must
+    never be silently treated as "0 recalls")."""
+    best = None
+    for raw_line in body.split("\n"):
+        line = raw_line.strip()
+        if len(line) < 40 or line.startswith("#") or line.startswith("http://") or line.startswith("https://"):
+            continue
+        if not WIKILINK_RE.sub("", line).strip("*_ -"):
+            continue  # line is nothing but wikilink(s) plus markdown punctuation
+        if best is None or len(line) > len(best):
+            best = line
+    return best
 
 
 def _unquote(value):
@@ -89,5 +108,6 @@ def load_records(memory_dir):
             wikilinks=WIKILINK_RE.findall(body),
             tokens_est=max(1, len(raw) // 4),
             path=path,
+            phrase=distinctive_phrase(body),
         ))
     return records
