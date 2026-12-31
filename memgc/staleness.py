@@ -5,7 +5,8 @@ anything.
 import os
 import re
 
-FS_PATH_RE = re.compile(r"~(?:/[^\s`)]+)+|/Users/[^\s`)]+")
+UNIX_ROOTS = ("/Users/", "/home/", "/tmp/", "/var/", "/opt/", "/etc/", "/mnt/", "/srv/", "/working_dir/")
+FS_PATH_RE = re.compile(r"~(?:/[^\s`)]+)+|/(?:Users|home|tmp|var|opt|etc|mnt|srv|working_dir)/[^\s`)]+")
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 VAULT_RE = re.compile(r"vault `([^`\n]+)`")
 
@@ -28,7 +29,7 @@ def extract_paths(body):
         # Require a real ~/ or /Users/ prefix (not just any leading slash) so
         # slash-commands and API routes like `/model` or `/api/models` aren't
         # mistaken for filesystem paths.
-        if (val.startswith("~/") or val.startswith("/Users/")) and "*" not in val and "{" not in val:
+        if (val.startswith("~/") or val.startswith(UNIX_ROOTS)) and "*" not in val and "{" not in val:
             found.add(("fs", val))
     for m in VAULT_RE.finditer(body):
         raw = _clean(m.group(1))

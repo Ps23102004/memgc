@@ -168,6 +168,7 @@ def test_filter_transcripts_excludes_active_session():
         old.write_text('{"timestamp":"2020-01-01T00:00:00.000Z"}\n')
         active.write_text('{"timestamp":"2026-08-21T00:00:00.000Z"}\n')
         cutoff = os.path.getmtime(active)  # simulates "the scan started right as this file was touched"
+        os.utime(old, (cutoff - 60, cutoff - 60))
 
         kept = filter_transcripts([str(old), str(active)], exclude_mtime_at_or_after=cutoff)
         assert str(old) in kept and str(active) not in kept, (
